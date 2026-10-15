@@ -150,8 +150,8 @@ class R1Tools:
 
     @tool
     async def playMusic(self, author: Optional[str] = "", song_name: Optional[str] = "", keyword: Optional[str] = "", playlist_name: Optional[str] = "") -> dict:
-        """用于播放音乐、歌曲。当用户想听歌、听音乐时调用此工具。
-        samples: 我想听刀郎的歌、播放夜曲、播放周杰伦的歌、听音乐、来首歌、播放我的收藏、播放歌单、放首歌、听首歌、来点音乐
+        """用于播放音乐、歌曲。只要用户想听的是歌/音乐，一律用此工具，包括儿歌、流行歌、排行榜、热歌榜、新歌、经典老歌、歌手歌曲、歌单。
+        samples: 我想听刀郎的歌、播放夜曲、播放周杰伦的歌、听音乐、来首歌、播放我的收藏、播放歌单、放首歌、听首歌、来点音乐、播放儿歌、来首儿歌、播放流行歌、播放排行榜、播放热歌榜、播放新歌
         
         Args:
             author: 歌曲作者，可以为空字符串
@@ -344,7 +344,7 @@ class R1Tools:
 
     @tool
     async def playAudio(self, keyword: str) -> dict:
-        """用于播放故事、有声读物、广播剧、相声、评书等音频内容。
+        """只用于播放非音乐类音频：故事、有声读物、广播剧、相声、评书、有声小说。注意：儿歌、流行歌、排行榜、热歌榜、新歌、任何歌曲/音乐都不要用此工具，一律用playMusic。
         samples: 我想看三体、播放三体有声读物、听故事、来个故事、播放相声、听评书、播放广播剧、有声小说
         
         Args:
