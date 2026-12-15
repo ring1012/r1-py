@@ -143,6 +143,8 @@ class Default(WorkerEntrypoint):
             ai_config = ai_header_config or {}
 
         model = ai_config.get("model")
+        if model == "Qwen/Qwen3.5-35B-A3B":
+            model = "Qwen/Qwen3.8-27B"
         endpoint = ai_config.get("endpoint")
         cdn = None
         api_key = ai_config.get("key")
