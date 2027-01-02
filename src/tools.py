@@ -4,13 +4,17 @@ import json
 import base64
 from workers import fetch
 import uuid
+import tx_asr
 
 
 class R1Tools:
-    def __init__(self, device_config: dict, request_headers: dict = None, providers_config: dict = None):
+    def __init__(self, device_config: dict, request_headers: dict = None, providers_config: dict = None,
+                 tx_asr_mode: bool = False):
         self.device_config = device_config
         self.request_headers = request_headers or {}
         self.providers_config = providers_config or {}
+        # r1-asr: tx 时启用 reminder / alarm / setting / setting.common 意图生成工具
+        self.tx_asr_mode = tx_asr_mode
         self.intent = {
             "intent": {
                 "operations": [
@@ -598,8 +602,120 @@ class R1Tools:
             "responseId": "9a83414b09024d9d85df88aa07cad8c9"
         }
 
+    # ---- 腾讯云 ASR 模式（r1-asr: tx）专用意图工具 ----
+
+    @tool
+    async def setReminder(self, content: str, date_time: str, topic: Optional[str] = "REMIND",
+                          repeat_type: Optional[str] = "OFF", trigger_type: Optional[str] = "TIME",
+                          is_subscribe: Optional[bool] = False) -> dict:
+        """设置定时提醒（生成 cn.yunzhisheng.reminder / REMINDER_SET 意图）。
+        仅用于用户要求「提醒我做某事 / 某个时间叫我」的场景，且 date_time 必须是完整的具体时间。
+        samples: 一个小时后叫我起床、明天早上8点提醒我开会、半小时后提醒我喝水
+
+        Args:
+            content: 提醒内容，如 "起床"、"开会"、"喝水"
+            date_time: 目标提醒时间，严格格式 "YYYY-MM-DD HH:MM:SS"，按当前 UTC+8 时间推算
+            topic: 提醒主题，起床用 GETUP，会议用 MEETING，其他用 REMIND
+            repeat_type: 重复类型，不重复用 OFF
+            trigger_type: 触发类型，定时用 TIME
+            is_subscribe: 是否订阅提醒，通常为 false
+        """
+        return tx_asr.build_reminder(
+            content=content,
+            date_time=date_time,
+            topic=topic or "REMIND",
+            repeat_type=repeat_type or "OFF",
+            trigger_type=trigger_type or "TIME",
+            is_subscribe=bool(is_subscribe),
+        )
+
+    @tool
+    async def setAlarm(self, action: str, countdown_ms: Optional[int] = 0,
+                       time_str: Optional[str] = "", date_str: Optional[str] = "",
+                       label: Optional[str] = "", repeat_date: Optional[str] = "OFF") -> dict:
+        """设置或删除闹钟/倒计时（生成 cn.yunzhisheng.alarm 意图）。
+        action="countdown" 用 ALARM_SET_TIMING（倒计时毫秒数放 countdown_ms，如 10 分钟=600000）；
+        action="remove" 用 ALARM_REMOVE（删除闹钟）；
+        action="set" 用 ALARM_SET（指定具体钟点设闹钟）。
+        samples: 倒计时10分钟、删除所有闹钟、每天早上7点叫我起床
+
+        Args:
+            action: 固定三选一：countdown / remove / set
+            countdown_ms: 倒计时毫秒数，仅 action=countdown 时必填，如 10 分钟填 600000
+            time_str: 闹钟时间 "HH:MM:SS" 或 "HH:MM"，仅 action=set 时填写
+            date_str: 闹钟日期 "YYYY-MM-DD"，仅 action=set 时可选，默认今天
+            label: 闹钟标签，如 "起床"
+            repeat_date: 重复日期，不重复用 OFF
+        """
+        if action == "remove":
+            return tx_asr.build_alarm_remove(scope=repeat_date or "ALL")
+        if action == "set":
+            return tx_asr.build_alarm_set(
+                time_str=time_str or "07:00:00",
+                date_str=date_str or "",
+                label=label or "",
+                repeat_date=repeat_date or "OFF",
+            )
+        return tx_asr.build_alarm_countdown(countdown_ms=int(countdown_ms or 0))
+
+    @tool
+    async def settingExec(self, operator: str, operands: Optional[str] = "",
+                          value: Optional[str] = "", value_expr: Optional[str] = "",
+                          datatype: Optional[str] = "", device_type: Optional[str] = "",
+                          device_expr: Optional[str] = "", room_expr: Optional[str] = "",
+                          room_type: Optional[str] = "", reply_text: Optional[str] = "") -> dict:
+        """通用设备/系统设置（生成 cn.yunzhisheng.setting / SETTING_EXEC 意图）。
+        用于停止、安静、返回、打开睡眠模式、连接无线网络、打开灯等非音量设置指令。
+        samples: 停止、安静、返回、打开睡眠模式、连接无线网络、打开客厅的灯
+
+        Args:
+            operator: 操作动词：ACT_STOP / ACT_CLOSE / ACT_SET / ACT_OPEN / ACT_BACK / ACT_PREV
+            operands: 操作对象属性：OBJ_DIALOG / ATTR_MODE / OBJ_WIFI / ATTR_VOLUME 等，可留空
+            value: 归一化后的值，如 MODE_SLEEP，可留空
+            value_expr: 用户原话中的值表达，如 "睡眠"，可留空
+            datatype: 值类型 int / percent，可留空
+            device_type: 设备类型 OBJ_LIGHT 等，可留空
+            device_expr: 设备名称 "灯" 等，可留空
+            room_expr: 房间名称 "客厅" 等，可留空
+            room_type: 房间类型 LIVING_ROOM 等，可留空
+            reply_text: 音箱回复语音文本，如 "已停止"、"好的，已为您打开睡眠模式"
+        """
+        operation = {"operator": operator}
+        for key, val in (
+            ("operands", operands), ("value", value), ("valueExpr", value_expr),
+            ("datatype", datatype), ("deviceType", device_type), ("deviceExpr", device_expr),
+            ("roomExpr", room_expr), ("roomType", room_type),
+        ):
+            if val:
+                operation[key] = val
+        return tx_asr.build_setting(operation, reply_text=reply_text or "好的", common=False)
+
+    @tool
+    async def settingCommon(self, operator: str, operands: Optional[str] = "ATTR_VOLUME",
+                            value: Optional[str] = "", value_expr: Optional[str] = "",
+                            datatype: Optional[str] = "", reply_text: Optional[str] = "") -> dict:
+        """音量等通用设置（生成 cn.yunzhisheng.setting.common / SETTING_EXEC 意图）。
+        音量升高 ACT_INCREASE、音量降低 ACT_DECREASE、设置指定音量 ACT_SET（percent 或 int）。
+        samples: 把音量调大一点、把音量调小一点、音量调到30%、音量调到5
+
+        Args:
+            operator: ACT_INCREASE / ACT_DECREASE / ACT_SET / ACT_MAX / ACT_MIN
+            operands: 目标属性，音量固定为 ATTR_VOLUME
+            value: 设定值字符串，如 "30" 或 "5"，仅 ACT_SET 时填写
+            value_expr: 用户原话数值表达，如 "30"、"五"，仅 ACT_SET 时填写
+            datatype: 值类型 percent（百分比）或 int（绝对值档位），仅 ACT_SET 时填写
+            reply_text: 音箱回复语音文本，如 "好的，已为您升高音量"
+        """
+        operation = {"operator": operator}
+        if operands:
+            operation["operands"] = operands
+        for key, val in (("value", value), ("valueExpr", value_expr), ("datatype", datatype)):
+            if val:
+                operation[key] = val
+        return tx_asr.build_setting(operation, reply_text=reply_text or "好的", common=True)
+
     def get_all_tools(self):
-        return [
+        base = [
             self.chat,
             self.playMusic,
             self.homeassistant,
@@ -608,3 +724,11 @@ class R1Tools:
             self.playRadio,
             self.queryWeather
         ]
+        if self.tx_asr_mode:
+            base.extend([
+                self.setReminder,
+                self.setAlarm,
+                self.settingExec,
+                self.settingCommon,
+            ])
+        return base

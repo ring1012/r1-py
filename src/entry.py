@@ -189,8 +189,11 @@ class Default(WorkerEntrypoint):
             except Exception as e:
                 print(f"Error parsing providers config: {e}")
 
+        # 腾讯云 ASR 模式：需要 r1-py 生成 reminder / alarm / setting / setting.common 意图
+        tx_asr_mode = (request_headers.get("r1-asr") or "").strip().lower() == "tx"
+
         # Initialize tools with device context, request headers and providers config
-        r1_tools = R1Tools(device_config, request_headers, providers_config)
+        r1_tools = R1Tools(device_config, request_headers, providers_config, tx_asr_mode=tx_asr_mode)
         all_tools = r1_tools.get_all_tools()
 
         llm_with_tools = llm.bind_tools(all_tools)
@@ -212,6 +215,19 @@ class Default(WorkerEntrypoint):
             if not has_system:
                 # 强制要求调用 function tool
                 tool_rule = "\n【重要规则】你必须调用一个 function tool 来回复用户。不要直接返回文本，必须通过调用工具来响应。如果用户问题是普通聊天/问答，使用 chat 工具。"
+                if tx_asr_mode:
+                    tool_rule += (
+                        "\n【腾讯云 ASR 模式（r1-asr: tx）意图规则】"
+                        "\n- 定时提醒（如“一个小时后叫我起床”“明天8点提醒我开会”）必须调用 setReminder，"
+                        "date_time 严格用 YYYY-MM-DD HH:MM:SS，并按当前 UTC+8 时间推算。"
+                        "\n- 闹钟/倒计时（如“倒计时10分钟”“删除所有闹钟”“每天早上7点叫我”）必须调用 setAlarm；"
+                        "倒计时 action=countdown 且 countdown_ms 用毫秒（10 分钟=600000）；删除 action=remove。"
+                        "\n- 通用设置（如“停止”“安静”“返回”“打开睡眠模式”“连接无线网络”“打开客厅的灯”）必须调用 settingExec，"
+                        "按实测槽位填写 operator/operands/value 等字段。"
+                        "\n- 音量设置（如“把音量调大一点”“把音量调小一点”“音量调到30%”“音量调到5”）必须调用 settingCommon，"
+                        "operands 固定 ATTR_VOLUME，百分比 datatype=percent、绝对档位 datatype=int。"
+                        "\n- 上述四类指令不要使用 chat 工具，否则音箱不会执行操作。"
+                    )
                 full_system = f"{time_context}\n{system_prompt}{tool_rule}" if (time_context and system_prompt) else ((time_context or system_prompt or "") + tool_rule)
                 messages.insert(0, {"role": "system", "content": full_system})
 
